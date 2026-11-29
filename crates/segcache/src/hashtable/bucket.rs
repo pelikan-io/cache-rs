@@ -15,7 +15,7 @@ use crate::sync::AtomicU64;
 #[repr(C, align(64))]
 pub struct Hashbucket {
     /// Item slots (8 items per bucket, no metadata).
-    pub(crate) items: [AtomicU64; 8],
+    pub(crate) items: [AtomicU64; Hashbucket::NUM_ITEM_SLOTS],
 }
 
 // Model-checking atomics may be wider than std atomics, so the layout
