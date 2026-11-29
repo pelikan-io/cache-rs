@@ -26,7 +26,7 @@ Filled from observed cache-rs conventions. Sources cited per section.
 - Trivial-change threshold: single-file mechanical changes, lint/format fixes, version bumps, and doc typo fixes are not journaled
 - Evidence requirements: commit SHAs, PR links, and exact commands with results (`cargo test -p <crate>`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, fuzz run counts, `cargo kani` verdicts, criterion output when performance is claimed)
 - Skill-feedback policy: records skills invoked and beta-skill friction/confirmation (pull model: skills-mcp surveys consumer-repo journals; nothing is pushed upstream)
-- Skills this project treats as beta: per self-declaration (currently `review-guide`, `architecture-diagram`); none added locally
+- Skills this project treats as beta: per self-declaration (currently `pr-guide`, `architecture-diagram`); none added locally
 
 ## Durable Derived Documents
 
