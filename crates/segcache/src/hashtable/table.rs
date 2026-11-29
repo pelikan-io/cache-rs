@@ -475,8 +475,8 @@ impl MultiChoiceHashtable {
         const GHOST_LOCATION: u64 = 0x0000_0FFF_FFFF_FFFF;
 
         let mut result = 0u8;
-        for slot_index in 0..8 {
-            let packed = bucket.items[slot_index].load(Ordering::Relaxed);
+        for (slot_index, slot) in bucket.items.iter().enumerate() {
+            let packed = slot.load(Ordering::Relaxed);
             if packed != 0
                 && (packed & GHOST_LOCATION) != GHOST_LOCATION
                 && (packed & TAG_MASK) == tag_shifted
@@ -587,11 +587,11 @@ impl MultiChoiceHashtable {
     fn search_bucket_for_ghost(&self, bucket_index: usize, tag: u16) -> Option<u8> {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let speculative = bucket.items[slot_index].load(Ordering::Relaxed);
+        for slot in &bucket.items {
+            let speculative = slot.load(Ordering::Relaxed);
 
             if Hashbucket::is_ghost(speculative) && Hashbucket::tag(speculative) == tag {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
                 if Hashbucket::is_ghost(packed) && Hashbucket::tag(packed) == tag {
                     return Some(Hashbucket::freq(packed));
                 }
@@ -605,8 +605,8 @@ impl MultiChoiceHashtable {
     fn increment_ghost_freq_in_bucket(&self, bucket_index: usize, tag: u16) {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let packed = bucket.items[slot_index].load(Ordering::Acquire);
+        for slot in &bucket.items {
+            let packed = slot.load(Ordering::Acquire);
 
             if packed != 0 && Hashbucket::is_ghost(packed) && Hashbucket::tag(packed) == tag {
                 let freq = Hashbucket::freq(packed);
@@ -614,7 +614,7 @@ impl MultiChoiceHashtable {
                     if let Some(new_packed) =
                         Hashbucket::try_update_freq(packed, freq, self.freq_rng.next_u64())
                     {
-                        let _ = bucket.items[slot_index].compare_exchange(
+                        let _ = slot.compare_exchange(
                             packed,
                             new_packed,
                             Ordering::Release,
@@ -637,8 +637,8 @@ impl MultiChoiceHashtable {
         let bucket = self.bucket(bucket_index);
         let mut unknown = None;
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let speculative = bucket.items[slot_index].load(Ordering::Relaxed);
+        for slot in &bucket.items {
+            let speculative = slot.load(Ordering::Relaxed);
 
             if speculative == 0 || Hashbucket::is_ghost(speculative) {
                 continue;
@@ -648,7 +648,7 @@ impl MultiChoiceHashtable {
                 continue;
             }
 
-            let packed = bucket.items[slot_index].load(Ordering::Acquire);
+            let packed = slot.load(Ordering::Acquire);
             if packed == 0 || Hashbucket::is_ghost(packed) || Hashbucket::tag(packed) != tag {
                 continue;
             }
@@ -680,15 +680,15 @@ impl MultiChoiceHashtable {
     ) -> Option<u8> {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let speculative = bucket.items[slot_index].load(Ordering::Relaxed);
+        for slot in &bucket.items {
+            let speculative = slot.load(Ordering::Relaxed);
 
             if speculative == 0 || Hashbucket::is_ghost(speculative) {
                 continue;
             }
 
             if Hashbucket::tag(speculative) == tag {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
                 if packed == 0 || Hashbucket::is_ghost(packed) {
                     continue;
                 }
@@ -736,9 +736,9 @@ impl MultiChoiceHashtable {
         let bucket = self.bucket(bucket_index);
         let mut unknown = None;
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
+        for slot in &bucket.items {
             loop {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if packed == 0 || Hashbucket::tag(packed) != tag || Hashbucket::is_ghost(packed) {
                     break; // empty, or not a live entry with our tag — next slot
@@ -767,7 +767,7 @@ impl MultiChoiceHashtable {
                 let freq = Hashbucket::freq(packed);
                 let new_with_freq = Hashbucket::with_freq(new_packed, freq);
 
-                match bucket.items[slot_index].compare_exchange(
+                match slot.compare_exchange(
                     packed,
                     new_with_freq,
                     Ordering::Release,
@@ -797,9 +797,9 @@ impl MultiChoiceHashtable {
         let bucket = self.bucket(bucket_index);
 
         // Matching-tag ghost: take it over, preserving its frequency.
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
+        for slot in &bucket.items {
             loop {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if Hashbucket::tag(packed) != tag || !Hashbucket::is_ghost(packed) {
                     break; // next slot
@@ -808,7 +808,7 @@ impl MultiChoiceHashtable {
                 let freq = Hashbucket::freq(packed);
                 let new_with_freq = Hashbucket::with_freq(new_packed, freq);
 
-                match bucket.items[slot_index].compare_exchange(
+                match slot.compare_exchange(
                     packed,
                     new_with_freq,
                     Ordering::Release,
@@ -821,16 +821,11 @@ impl MultiChoiceHashtable {
         }
 
         // Empty slot.
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let packed = bucket.items[slot_index].load(Ordering::Relaxed);
+        for slot in &bucket.items {
+            let packed = slot.load(Ordering::Relaxed);
 
             if packed == 0 {
-                match bucket.items[slot_index].compare_exchange(
-                    0,
-                    new_packed,
-                    Ordering::Release,
-                    Ordering::Relaxed,
-                ) {
+                match slot.compare_exchange(0, new_packed, Ordering::Release, Ordering::Relaxed) {
                     Ok(_) => return true,
                     Err(_) => continue,
                 }
@@ -838,14 +833,14 @@ impl MultiChoiceHashtable {
         }
 
         // Any ghost (evict it).
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-            let speculative = bucket.items[slot_index].load(Ordering::Relaxed);
+        for slot in &bucket.items {
+            let speculative = slot.load(Ordering::Relaxed);
 
             if Hashbucket::is_ghost(speculative) {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if Hashbucket::is_ghost(packed) {
-                    match bucket.items[slot_index].compare_exchange(
+                    match slot.compare_exchange(
                         packed,
                         new_packed,
                         Ordering::Release,
@@ -878,9 +873,9 @@ impl MultiChoiceHashtable {
     fn try_unlink_in_bucket(&self, bucket_index: usize, tag: u16, expected: Location) -> bool {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
+        for slot in &bucket.items {
             loop {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if packed == 0
                     || Hashbucket::is_ghost(packed)
@@ -890,12 +885,7 @@ impl MultiChoiceHashtable {
                     break; // not our entry (any more) — next slot
                 }
 
-                match bucket.items[slot_index].compare_exchange(
-                    packed,
-                    0,
-                    Ordering::Release,
-                    Ordering::Relaxed,
-                ) {
+                match slot.compare_exchange(packed, 0, Ordering::Release, Ordering::Relaxed) {
                     Ok(_) => return true,
                     // Re-read THIS slot: most likely just a freq bump.
                     Err(_) => continue,
@@ -916,9 +906,9 @@ impl MultiChoiceHashtable {
     fn try_to_ghost_in_bucket(&self, bucket_index: usize, tag: u16, expected: Location) -> bool {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
+        for slot in &bucket.items {
             loop {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if packed == 0
                     || Hashbucket::is_ghost(packed)
@@ -930,12 +920,7 @@ impl MultiChoiceHashtable {
 
                 let ghost = Hashbucket::to_ghost(packed);
 
-                match bucket.items[slot_index].compare_exchange(
-                    packed,
-                    ghost,
-                    Ordering::Release,
-                    Ordering::Relaxed,
-                ) {
+                match slot.compare_exchange(packed, ghost, Ordering::Release, Ordering::Relaxed) {
                     Ok(_) => return true,
                     // Re-read THIS slot: most likely just a freq bump.
                     Err(_) => continue,
@@ -969,9 +954,9 @@ impl MultiChoiceHashtable {
     ) -> bool {
         let bucket = self.bucket(bucket_index);
 
-        for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
+        for slot in &bucket.items {
             loop {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                let packed = slot.load(Ordering::Acquire);
 
                 if packed == 0
                     || Hashbucket::is_ghost(packed)
@@ -987,7 +972,7 @@ impl MultiChoiceHashtable {
                 };
                 let new_packed = Hashbucket::pack(tag, freq, new_location);
 
-                match bucket.items[slot_index].compare_exchange(
+                match slot.compare_exchange(
                     packed,
                     new_packed,
                     Ordering::Release,
@@ -1523,8 +1508,8 @@ mod tests {
             scanned.push(bucket_index);
 
             let bucket = ht.bucket(bucket_index);
-            for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+            for slot in &bucket.items {
+                let packed = slot.load(Ordering::Acquire);
                 if packed == 0 || Hashbucket::is_ghost(packed) {
                     continue;
                 }
@@ -2152,8 +2137,8 @@ mod stale_location_tests {
             }
             scanned.push(bucket_index);
             let bucket = ht.bucket(bucket_index);
-            for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-                let packed = bucket.items[slot_index].load(Ordering::Acquire);
+            for slot in &bucket.items {
+                let packed = slot.load(Ordering::Acquire);
                 if packed == 0 || Hashbucket::is_ghost(packed) {
                     continue;
                 }
@@ -2786,8 +2771,8 @@ mod loom_tests {
                 }
                 scanned.push(bucket_index);
                 let bucket = ht.bucket(bucket_index);
-                for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-                    let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                for slot in &bucket.items {
+                    let packed = slot.load(Ordering::Acquire);
                     if packed != 0
                         && !Hashbucket::is_ghost(packed)
                         && Hashbucket::tag(packed) == tag
@@ -2855,8 +2840,8 @@ mod loom_tests {
                 }
                 scanned.push(bucket_index);
                 let bucket = ht.bucket(bucket_index);
-                for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-                    let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                for slot in &bucket.items {
+                    let packed = slot.load(Ordering::Acquire);
                     if packed != 0
                         && !Hashbucket::is_ghost(packed)
                         && Hashbucket::tag(packed) == tag
@@ -3791,8 +3776,8 @@ mod shuttle_tests {
                     }
                     scanned.push(bucket_index);
                     let bucket = ht.bucket(bucket_index);
-                    for slot_index in 0..Hashbucket::NUM_ITEM_SLOTS {
-                        let packed = bucket.items[slot_index].load(Ordering::Acquire);
+                    for slot in &bucket.items {
+                        let packed = slot.load(Ordering::Acquire);
                         if packed != 0
                             && !Hashbucket::is_ghost(packed)
                             && Hashbucket::tag(packed) == tag
